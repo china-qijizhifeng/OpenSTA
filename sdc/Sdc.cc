@@ -677,8 +677,8 @@ Sdc::timingDerateNet(const Pin *pin,
                      const RiseFall *rf,
                      const EarlyLate *early_late) const
 {
-  const Net *net = network_->net(pin);
-  DeratingFactors *factors = findKey(net_derating_factors_, net);
+  DeratingFactors *factors = net_derating_factors_.empty()
+    ? nullptr : findKey(net_derating_factors_, network_->net(pin));
   if (factors) {
     float factor;
     bool exists;
@@ -3610,13 +3610,15 @@ Sdc::isDisabledConstraint(const Edge *edge) const
   Pin *to_pin = edge->to(graph_)->pin();
   TimingArcSet *arc_set = edge->timingArcSet();
   const TimingRole *role = edge->role();
-  // Without instance or cell port disables only wire edges can be disabled
-  // by pins, so skip the instance lookup.
+  // Wire edges are disabled by pin pairs and other edges by instance or cell
+  // ports, so look up the instance only when a port disable exists.
   const bool check_ports = role == TimingRole::wire()
-    || !disabled_inst_ports_.empty()
-    || !disabled_cell_ports_.empty();
+    ? !disabled_wire_edges_.empty()
+    : !(disabled_inst_ports_.empty() && disabled_cell_ports_.empty());
   return (check_ports
-          && isDisabled(network_->instance(from_pin), from_pin, to_pin, role))
+          && isDisabled(role == TimingRole::wire()
+                        ? nullptr : network_->instance(from_pin),
+                        from_pin, to_pin, role))
     || isDisabled(edge)
     || isDisabledWire(from_pin, to_pin)
     || isDisabled(arc_set);
@@ -3721,11 +3723,16 @@ Sdc::isDisabled(const Instance *inst,
     return disabled_wire_edges_.contains({from_pin, to_pin});
   }
   else {
-    LibertyCell *cell = network_->libertyCell(inst);
+    // Look up the ports only when the instance or its cell has disables.
+    DisabledInstancePorts *disabled_inst = disabled_inst_ports_.empty()
+      ? nullptr : findKey(disabled_inst_ports_, inst);
+    DisabledCellPorts *disabled_cell = disabled_cell_ports_.empty()
+      ? nullptr
+      : findKey(disabled_cell_ports_, network_->libertyCell(inst));
+    if (disabled_inst == nullptr && disabled_cell == nullptr)
+      return false;
     LibertyPort *from_port = network_->libertyPort(from_pin);
     LibertyPort *to_port = network_->libertyPort(to_pin);
-    DisabledInstancePorts *disabled_inst = findKey(disabled_inst_ports_, inst);
-    DisabledCellPorts *disabled_cell = findKey(disabled_cell_ports_, cell);
     return (disabled_inst
             && disabled_inst->isDisabled(from_port, to_port, role))
       || (disabled_cell
