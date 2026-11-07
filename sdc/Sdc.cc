@@ -201,6 +201,7 @@ Sdc::clear()
   output_delays_.clear();
   output_delay_pin_map_.clear();
   output_delay_leaf_pin_map_.clear();
+  output_delay_leaf_pin_ids_.clear();
 
   port_slew_limit_map_.clear();
   cell_slew_limit_map_.clear();
@@ -298,6 +299,7 @@ Sdc::deleteConstraints()
   deleteContents(output_delays_);
   deleteContents(output_delay_pin_map_);
   deleteContents(output_delay_leaf_pin_map_);
+  output_delay_leaf_pin_ids_.clear();
 
   deleteContents(clk_hpin_disables_);
   clk_hpin_disables_valid_ = false;
@@ -631,8 +633,13 @@ Sdc::timingDerateInstance(const Pin *pin,
                           const RiseFall *rf,
                           const EarlyLate *early_late) const
 {
-  const Instance *inst = network_->instance(pin);
-  DeratingFactorsCell *factors = findKey(inst_derating_factors_, inst);
+  // The instance and cell are only looked up when they can have factors.
+  const bool has_inst_factors = !inst_derating_factors_.empty();
+  const bool has_cell_factors = !cell_derating_factors_.empty();
+  const Instance *inst = (has_inst_factors || has_cell_factors)
+    ? network_->instance(pin) : nullptr;
+  DeratingFactorsCell *factors = has_inst_factors
+    ? findKey(inst_derating_factors_, inst) : nullptr;
   if (factors) {
     float factor;
     bool exists;
@@ -641,7 +648,8 @@ Sdc::timingDerateInstance(const Pin *pin,
       return factor;
   }
 
-  const LibertyCell *cell = network_->libertyCell(inst);
+  const LibertyCell *cell = has_cell_factors
+    ? network_->libertyCell(inst) : nullptr;
   if (cell) {
     DeratingFactorsCell *factors = findKey(cell_derating_factors_, cell);
     float factor;
@@ -2853,6 +2861,7 @@ Sdc::swapPortDelays(Sdc *sdc1,
   std::swap(sdc1->output_delays_, sdc2->output_delays_);
   std::swap(sdc1->output_delay_pin_map_, sdc2->output_delay_pin_map_);
   std::swap(sdc1->output_delay_leaf_pin_map_, sdc2->output_delay_leaf_pin_map_);
+  std::swap(sdc1->output_delay_leaf_pin_ids_, sdc2->output_delay_leaf_pin_ids_);
 }
 
 void
@@ -2959,8 +2968,18 @@ Sdc::makeOutputDelay(const Pin *pin,
       output_delay_leaf_pin_map_[lpin] = leaf_outputs;
     }
     leaf_outputs->insert(output_delay);
+    syncOutputDelayLeafPinId(lpin);
   }
   return output_delay;
+}
+
+void
+Sdc::syncOutputDelayLeafPinId(const Pin *leaf_pin)
+{
+  if (output_delay_leaf_pin_map_.contains(leaf_pin))
+    output_delay_leaf_pin_ids_.insert(network_->id(leaf_pin));
+  else
+    output_delay_leaf_pin_ids_.erase(network_->id(leaf_pin));
 }
 
 void
@@ -2997,7 +3016,7 @@ Sdc::outputDelaysLeafPin(const Pin *leaf_pin) const
 bool
 Sdc::hasOutputDelay(const Pin *leaf_pin) const
 {
-  return output_delay_leaf_pin_map_.contains(leaf_pin);
+  return output_delay_leaf_pin_ids_.contains(network_->id(leaf_pin));
 }
 
 void
@@ -3029,7 +3048,9 @@ Sdc::deleteOutputDelay(OutputDelay *output_delay)
       delete outputs;
       output_delay_leaf_pin_map_.erase(pin);
     }
+    syncOutputDelayLeafPinId(lpin);
   }
+  syncOutputDelayLeafPinId(pin);
 
   delete output_delay;
 }
@@ -3587,9 +3608,15 @@ Sdc::isDisabledConstraint(const Edge *edge) const
 {
   Pin *from_pin = edge->from(graph_)->pin();
   Pin *to_pin = edge->to(graph_)->pin();
-  const Instance *inst = network_->instance(from_pin);
   TimingArcSet *arc_set = edge->timingArcSet();
-  return isDisabled(inst, from_pin, to_pin, edge->role())
+  const TimingRole *role = edge->role();
+  // Without instance or cell port disables only wire edges can be disabled
+  // by pins, so skip the instance lookup.
+  const bool check_ports = role == TimingRole::wire()
+    || !disabled_inst_ports_.empty()
+    || !disabled_cell_ports_.empty();
+  return (check_ports
+          && isDisabled(network_->instance(from_pin), from_pin, to_pin, role))
     || isDisabled(edge)
     || isDisabledWire(from_pin, to_pin)
     || isDisabled(arc_set);
@@ -3741,7 +3768,7 @@ Sdc::isConstrainedEnd(const Pin *pin) const
   // does not have a set_output_delay.
   return (network_->isTopLevelPort(pin)
           && network_->direction(pin)->isAnyOutput())
-    || output_delay_leaf_pin_map_.contains(pin)
+    || output_delay_leaf_pin_ids_.contains(network_->id(pin))
     || data_checks_to_map_.contains(pin);
 }
 

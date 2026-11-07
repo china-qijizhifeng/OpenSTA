@@ -28,6 +28,7 @@
 #include <mutex>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "Clock.hh"
@@ -1252,6 +1253,7 @@ protected:
                           OutputDelay *except);
   void deleteOutputDelaysReferencing(const Clock *clk);
   void deleteOutputDelay(OutputDelay *output_delay);
+  void syncOutputDelayLeafPinId(const Pin *leaf_pin);
 
   void deleteClockInsertion(ClockInsertion *insertion);
   void deleteClockInsertionsReferencing(Clock *clk);
@@ -1370,6 +1372,9 @@ protected:
   OutputDelaysPinMap output_delay_pin_map_;
   // Output delays on hierarchical pins are indexed by the load pins.
   OutputDelaysPinMap output_delay_leaf_pin_map_;
+  // Network ids of the output_delay_leaf_pin_map_ keys.  Finding a pin in
+  // the map compares pin ids at every tree level; this needs one id.
+  std::unordered_set<ObjectId> output_delay_leaf_pin_ids_;
 
   PortSlewLimitMap port_slew_limit_map_;
   CellSlewLimitMap cell_slew_limit_map_;

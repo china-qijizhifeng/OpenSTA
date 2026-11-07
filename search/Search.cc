@@ -3600,12 +3600,13 @@ RequiredVisitor::visit(Vertex *vertex)
   // Back propagate requireds from fanout.
   visitFanoutPaths(vertex);
   // Check for constraints at endpoints that set required times.
-  if (search_->isEndpoint(vertex)) {
+  const bool is_endpoint = search_->isEndpoint(vertex);
+  if (is_endpoint) {
     FindEndRequiredVisitor seeder(required_cmp_, this);
     visit_path_ends_->visitPathEnds(vertex, &seeder);
   }
   bool changed = required_cmp_.requiredsSave(vertex, this);
-  search_->tnsInvalid(vertex);
+  search_->tnsInvalid(vertex, is_endpoint);
 
   if (changed)
     search_->requiredIterator()->enqueueFanin(vertex);
@@ -3879,7 +3880,23 @@ Search::tnsPreamble()
 void
 Search::tnsInvalid(Vertex *vertex)
 {
-  if ((tns_exists_ || worst_slacks_) && isEndpoint(vertex)) {
+  if (tns_exists_ || worst_slacks_) {
+    // A vertex that is already invalid stays invalid whether or not it is
+    // still an endpoint, so skip the endpoint check (unless reporting it).
+    if (!debug_->check("tns", 2)) {
+      LockGuard lock(tns_lock_);
+      if (invalid_tns_.contains(vertex))
+        return;
+    }
+    tnsInvalid(vertex, isEndpoint(vertex));
+  }
+}
+
+void
+Search::tnsInvalid(Vertex *vertex,
+                   bool is_endpoint)
+{
+  if ((tns_exists_ || worst_slacks_) && is_endpoint) {
     debugPrint(debug_, "tns", 2, "tns invalid {}", vertex->to_string(this));
     LockGuard lock(tns_lock_);
     invalid_tns_.insert(vertex);

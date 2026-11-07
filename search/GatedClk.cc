@@ -63,7 +63,6 @@ GatedClk::isGatedClkEnable(Vertex *enable_vertex,
 {
   is_gated_clk_enable = false;
   const Pin *enable_pin = enable_vertex->pin();
-  const Instance *inst = network_->instance(enable_pin);
   LibertyPort *enable_port = network_->libertyPort(enable_pin);
   EvalPred *eval_pred = search_->evalPred();
   ClkNetwork *clk_network = mode->clkNetwork();
@@ -79,14 +78,16 @@ GatedClk::isGatedClkEnable(Vertex *enable_vertex,
       Edge *edge = edge_iter.next();
       gclk_vertex = edge->to(graph_);
       const Pin *gclk_pin = gclk_vertex->pin();
+      // Only an edge to a clock can gate it; check that before the more
+      // expensive search predicates.
       if (edge->role() == TimingRole::combinational()
+          && clk_network->isClock(gclk_vertex)
           && eval_pred->searchTo(gclk_vertex, mode)
           && eval_pred->searchThru(edge, mode)) {
         LibertyPort *gclk_port = network_->libertyPort(gclk_pin);
         func = gclk_port->function();
         if (gclk_port
-            && func
-            && clk_network->isClock(gclk_vertex)) {
+            && func) {
           LibertyPortSet clk_ports = func->ports();
           for (LibertyPort *clk_port : clk_ports) {
             if (clk_port != enable_port)  {
@@ -94,6 +95,7 @@ GatedClk::isGatedClkEnable(Vertex *enable_vertex,
               isClkGatingFunc(func, enable_port, clk_port,
                               is_clk_gate, logic_active_value);
               if (is_clk_gate) {
+                const Instance *inst = network_->instance(enable_pin);
                 clk_pin = network_->findPin(inst, clk_port);
                 if (clk_pin
                     && !sdc->isDisableClockGatingCheck(clk_pin)
