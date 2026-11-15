@@ -110,9 +110,11 @@ protected:
   void findNext(Level to_level);
 
   // ---- OpenROAD fork: BFS chunked dispatch (begin) ----
-  // Dispatch level_vertices to the worker pool in fixed-size chunks so
-  // idle threads pick up remaining work. Stop-gap until upstream BFS
-  // rework lands; on merge conflict take upstream and drop this.
+  // Visit level_vertices with the worker pool and the calling thread, which
+  // take chunks from a shared counter so idle threads pick up remaining work.
+  // visitors holds one copy per worker thread plus one for the calling
+  // thread (last). Stop-gap until upstream BFS rework lands; on merge
+  // conflict take upstream and drop this.
   void visitLevelChunked(VertexSeq &level_vertices,
                          Level level,
                          std::vector<VertexVisitor *> &visitors);

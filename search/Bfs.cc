@@ -25,6 +25,9 @@
 
 #include "Bfs.hh"
 
+#include <algorithm>
+#include <atomic>
+
 #include "Debug.hh"
 #include "DispatchQueue.hh"
 #include "Graph.hh"
@@ -161,9 +164,14 @@ BfsIterator::visitParallel(Level to_level,
     if (thread_count == 1)
       visit_count = visit(to_level, visitor);
     else {
+      // One copy per worker thread and one for the calling thread, which
+      // takes chunks of dispatched levels too. The calling thread uses a
+      // copy rather than visitor because copies differ from some originals
+      // (arrival and required visitor copies keep a tag cache, so they do
+      // not take the search tag lock for every tag lookup).
       std::vector<VertexVisitor *> visitors;
-      visitors.reserve(thread_count_);
-      for (size_t k = 0; k < thread_count_; k++)
+      visitors.reserve(thread_count_ + 1);
+      for (size_t k = 0; k <= thread_count_; k++)
         visitors.push_back(visitor->copy());
       while (levelLessOrEqual(first_level_, last_level_)
              && levelLessOrEqual(first_level_, to_level)) {
@@ -329,26 +337,49 @@ BfsIterator::visitLevelChunked(VertexSeq &level_vertices,
   // Tasks read level_vertices in place and unlocked. This relies on
   // visitors never enqueuing at the current level (they only enqueue
   // fanout/fanin, which levelize places at a higher/lower level).
-  // Chunk size vs. runtime is U-shaped; 8 is the smallest size at the
-  // bottom of the curve.
-  constexpr size_t chunk_size = 8;
-  size_t vertex_count = level_vertices.size();
-  BfsIndex bfs_index = bfs_index_;
-  for (size_t from = 0; from < vertex_count; from += chunk_size) {
-    size_t to = (from + chunk_size < vertex_count) ? from + chunk_size : vertex_count;
-    dispatch_queue_->dispatch([this, &level_vertices, from, to, level,
-                               bfs_index, &visitors](int thread_id) {
-      VertexVisitor *thread_visitor = visitors[thread_id];
+  // Each vertex is visited exactly once, by one thread with that thread's
+  // visitor copy, as before; only the assignment of vertices to threads
+  // differs.
+  //
+  // One task per worker (at most one per chunk beyond the calling thread's)
+  // and the calling thread take chunks from a shared counter until none are
+  // left, so a level wakes each worker at most once and costs at most that
+  // many dispatches. Chunk size vs. runtime is U-shaped with 8 at the bottom
+  // of the curve for large levels; small levels (typical for incremental
+  // updates) use smaller chunks so one chunk of expensive vertices (driver
+  // delay calculation) does not hold the level while other threads idle.
+  const size_t vertex_count = level_vertices.size();
+  // The last visitor copy belongs to the calling thread.
+  const size_t thread_count = visitors.size() - 1;
+  const size_t chunk_size
+      = std::clamp(vertex_count / (4 * (thread_count + 1)), size_t(1), size_t(8));
+  const size_t chunk_count = (vertex_count + chunk_size - 1) / chunk_size;
+  const BfsIndex bfs_index = bfs_index_;
+  std::atomic<size_t> next_chunk{0};
+  auto visit_chunks = [this, &level_vertices, &next_chunk, vertex_count,
+                       chunk_size, chunk_count, level,
+                       bfs_index](VertexVisitor *chunk_visitor) {
+    for (size_t chunk = next_chunk.fetch_add(1, std::memory_order_relaxed);
+         chunk < chunk_count;
+         chunk = next_chunk.fetch_add(1, std::memory_order_relaxed)) {
+      const size_t from = chunk * chunk_size;
+      const size_t to = std::min(from + chunk_size, vertex_count);
       for (size_t i = from; i < to; i++) {
         Vertex *vertex = level_vertices[i];
         if (vertex) {
           checkLevel(vertex, level);
           vertex->setBfsInQueue(bfs_index, false);
-          thread_visitor->visit(vertex);
+          chunk_visitor->visit(vertex);
         }
       }
+    }
+  };
+  const size_t task_count = std::min(thread_count, chunk_count - 1);
+  for (size_t k = 0; k < task_count; k++)
+    dispatch_queue_->dispatch([&visit_chunks, &visitors](int thread_id) {
+      visit_chunks(visitors[thread_id]);
     });
-  }
+  visit_chunks(visitors[thread_count]);
   dispatch_queue_->finishTasks();
 }
 // ---- OpenROAD fork: BFS chunked dispatch (end) ----
