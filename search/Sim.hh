@@ -28,6 +28,7 @@
 #include <queue>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "Bdd.hh"
 #include "GraphClass.hh"
@@ -43,7 +44,6 @@ class SimObserver;
 
 using SimValueMap = std::unordered_map<const Pin*, LogicValue>;
 using EdgeDisabledCondSet = std::unordered_set<const Edge*>;
-using EdgeTimingSenseMap = std::unordered_map<const Edge*, TimingSense>;
 using EvalQueue = std::queue<const Instance*>;
 
 // Propagate constants from constraints and netlist tie high/low
@@ -178,7 +178,10 @@ protected:
   // Constants propagated by Sim.cc
   SimValueMap sim_value_map_;
   EdgeDisabledCondSet edge_disabled_cond_set_;
-  EdgeTimingSenseMap edge_timing_sense_map_;
+  // Timing sense of edges in instances with constant pins, indexed by graph
+  // edge id; TimingSense::unknown where no sense is recorded.  Read for
+  // every edge the searches cross, so it is a vector rather than a map.
+  std::vector<TimingSense> edge_timing_senses_;
   // Cache of pins that have constant functions (tie high and tie low
   // cell instances).
   PinSet const_func_pins_;
