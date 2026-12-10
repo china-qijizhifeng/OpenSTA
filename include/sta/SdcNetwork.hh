@@ -112,6 +112,7 @@ public:
   ObjectId id(const Pin *pin) const override;
   Port *port(const Pin *pin) const override;
   Instance *instance(const Pin *pin) const override;
+  bool isTopLevelPort(const Pin *pin) const override;
   Net *net(const Pin *pin) const override;
   Term *term(const Pin *pin) const override;
   PortDirection *direction(const Pin *pin) const override;

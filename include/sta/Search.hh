@@ -268,6 +268,9 @@ public:
   void setVertexArrivals(Vertex *vertex,
                          TagGroupBldr *tag_bldr);
   void tnsInvalid(Vertex *vertex);
+  // tnsInvalid for a caller that already knows isEndpoint(vertex).
+  void tnsInvalid(Vertex *vertex,
+                  bool is_endpoint);
   [[nodiscard]] bool arrivalsChanged(Vertex *vertex,
                                      TagGroupBldr *tag_bldr);
   BfsFwdIterator *arrivalIterator() const { return arrival_iter_; }

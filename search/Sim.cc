@@ -252,11 +252,9 @@ TimingSense
 Sim::simTimingSense(const Edge *edge) const
 {
   if (edge->hasSimSense()) {
-    TimingSense sense;
-    bool exists;
-    findKeyValue(edge_timing_sense_map_, edge, sense, exists);
-    if (exists)
-      return sense;
+    const EdgeId edge_id = graph_->id(edge);
+    if (edge_id < edge_timing_senses_.size())
+      return edge_timing_senses_[edge_id];
   }
   return TimingSense::unknown;
 }
@@ -265,10 +263,15 @@ void
 Sim::setSimTimingSense(Edge *edge,
                        TimingSense sense)
 {
-  if (sense == TimingSense::unknown)
-    edge_timing_sense_map_.erase(edge);
+  const EdgeId edge_id = graph_->id(edge);
+  if (sense == TimingSense::unknown) {
+    if (edge_id < edge_timing_senses_.size())
+      edge_timing_senses_[edge_id] = TimingSense::unknown;
+  }
   else {
-    edge_timing_sense_map_[edge] = sense;
+    if (edge_id >= edge_timing_senses_.size())
+      edge_timing_senses_.resize(edge_id + 1, TimingSense::unknown);
+    edge_timing_senses_[edge_id] = sense;
     edge->setHasSimSense(true);
   }
 }
@@ -792,7 +795,7 @@ Sim::clearSimValues()
   for (auto const [pin, value] : sim_value_map_)
     observer_->valueChangeAfter(pin);
   sim_value_map_.clear();
-  edge_timing_sense_map_.clear();
+  edge_timing_senses_.clear();
   edge_disabled_cond_set_.clear();
 }
 

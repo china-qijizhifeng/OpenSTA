@@ -345,6 +345,12 @@ NetworkNameAdapter::parent(const Instance *instance) const
 }
 
 bool
+NetworkNameAdapter::isTopLevelPort(const Pin *pin) const
+{
+  return network_->isTopLevelPort(pin);
+}
+
+bool
 NetworkNameAdapter::isLeaf(const Instance *instance) const
 {
   return network_->isLeaf(instance);
